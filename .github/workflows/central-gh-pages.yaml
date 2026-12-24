@@ -1,0 +1,21 @@
+name: Deploy to gh-pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: "pages-refs/heads/master"
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  call-gh-pages:
+    uses: devendra0905/CentralGitHubWorkflow/.github/workflows/central-gh-pages.yaml@master
+    with:
+      publish_dir: '.'
