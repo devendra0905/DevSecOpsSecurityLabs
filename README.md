@@ -2,6 +2,13 @@
 
 ## Release Notes
 
+**Date** - **30 December 2026**
+
+Security Commands Reference & Documentation Sync
+- Added `docs/DevSecOpsSecurityLabs-commands.txt` covering Hadolint, Trivy, tfsec, Checkov, Gitleaks, and Kubernetes security verification commands.
+- Synced `README.md` repository structure to document side-by-side `vulnerable/` and `remediated/` labs across `docker-security/`, `kubernetes-security/`, and `terraform-security/`.
+
+---
 **Date** - **24 December 2026**
 
 - Initialized repository with standardized template files and documentation.
