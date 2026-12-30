@@ -1,27 +1,129 @@
+# ==============================================================================
+# DEVSECOPS SECURITY SCANNING & HARDENING COMMANDS REFERENCE
+# ==============================================================================
 
-# ==========================================
-# DEVSECOPS SECURITY SCANNING COMMANDS
-# ==========================================
-
-# 1. Dockerfile Linting (Hadolint)
+# ------------------------------------------------------------------------------
+# 1. DOCKERFILE LINTING & CONTAINER HARDENING (Hadolint)
+# ------------------------------------------------------------------------------
 hadolint docker-security/vulnerable/Dockerfile
 hadolint docker-security/remediated/Dockerfile
+hadolint --failure-threshold warning docker-security/remediated/Dockerfile
+hadolint --format json docker-security/vulnerable/Dockerfile > hadolint-report.json
+hadolint --ignore DL3008 --ignore DL3018 Dockerfile
 
-# 2. Container Image & Filesystem Vulnerability Scan (Trivy)
-trivy image --severity HIGH,CRITICAL nginx:1.27-alpine
+# ------------------------------------------------------------------------------
+# 2. VULNERABILITY, CONFIG & SECRET SCANNING (Trivy)
+# ------------------------------------------------------------------------------
+# Container image scan (only HIGH & CRITICAL, exit 1 on failure for CI)
+trivy image --severity HIGH,CRITICAL --exit-code 1 nginx:1.27-alpine
+trivy image --ignore-unfixed --severity CRITICAL nginx:1.27-alpine
+
+# Filesystem & dependency scan
 trivy fs .
+trivy fs --scanners vuln,secret,misconfig .
+
+# IaC & Kubernetes manifest misconfiguration scan
 trivy config kubernetes-security/vulnerable/pod.yaml
 trivy config kubernetes-security/remediated/pod.yaml
+trivy config terraform-security/remediated/
 
-# 3. Terraform IaC Security Scan (tfsec / Checkov)
+# Export reports (JSON / SARIF for GitHub Security tab)
+trivy image --format json --output trivy-image.json nginx:1.27-alpine
+trivy fs --format sarif --output trivy-results.sarif .
+
+# Generate SBOM (Software Bill of Materials)
+trivy image --format cyclonedx --output sbom.json nginx:1.27-alpine
+
+# Update vulnerability database
+trivy image --download-db-only
+
+# ------------------------------------------------------------------------------
+# 3. TERRAFORM & IaC SECURITY SCANNING (tfsec / Checkov / TFLint)
+# ------------------------------------------------------------------------------
+# tfsec
 tfsec terraform-security/vulnerable/
 tfsec terraform-security/remediated/
-checkov -d terraform-security/remediated/ --framework terraform
+tfsec terraform-security/remediated/ --minimum-severity HIGH
+tfsec terraform-security/remediated/ --format json > tfsec-report.json
 
-# 4. Secret Detection in Git History (Gitleaks)
+# Checkov (Terraform, Kubernetes, Dockerfile)
+checkov -d terraform-security/remediated/ --framework terraform
+checkov -f kubernetes-security/remediated/pod.yaml --framework kubernetes
+checkov -f docker-security/remediated/Dockerfile --framework dockerfile
+checkov -d . --output sarif --output-file-path .
+checkov -d terraform-security/remediated/ --skip-check CKV_AWS_144
+
+# TFLint (syntax & provider best practices)
+tflint --init
+tflint --recursive
+
+# ------------------------------------------------------------------------------
+# 4. SECRET DETECTION IN CODE & GIT HISTORY (Gitleaks / TruffleHog)
+# ------------------------------------------------------------------------------
+# Scan full git history
 gitleaks detect --source . --verbose
+gitleaks detect --source . --report-format json --report-path gitleaks-report.json
+
+# Scan only staged files before commit (pre-commit check)
 gitleaks protect --staged --verbose
 
-# 5. Kubernetes Security Quick Checks
+# TruffleHog (verified live secrets in repo)
+trufflehog git file://. --only-verified
+trufflehog filesystem . --only-verified
+
+# ------------------------------------------------------------------------------
+# 5. KUBERNETES SECURITY, RBAC & POD HARDENING (kubectl)
+# ------------------------------------------------------------------------------
+# Check your own or a ServiceAccount's permissions
 kubectl auth can-i --list
+kubectl auth can-i create secrets --namespace prod --as=system:serviceaccount:prod:app-sa
+kubectl auth can-i '*' '*' --as=system:serviceaccount:default:default
+
+# Inspect pod securityContext across all namespaces
 kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.spec.securityContext}{"\n"}{end}'
+
+# Find pods running with privileged containers
+kubectl get pods -A -o json | jq -r '.items[] | select(.spec.containers[]?.securityContext.privileged==true) | "\(.metadata.namespace)/\(.metadata.name)"'
+
+# Check RBAC roles & clusterrolebindings
+kubectl get clusterrolebindings -o wide
+kubectl get rolebindings -A
+
+# Network policies & Pod Security Admission labels
+kubectl get networkpolicy -A
+kubectl label namespace default pod-security.kubernetes.io/enforce=restricted
+
+# Dry-run & server-side validation
+kubectl apply --dry-run=server -f kubernetes-security/remediated/pod.yaml
+
+# ------------------------------------------------------------------------------
+# 6. CONTAINER IMAGE SIGNING & VERIFICATION (Cosign)
+# ------------------------------------------------------------------------------
+cosign generate-key-pair
+cosign sign --key cosign.key <registry>/<image>:<tag>
+cosign verify --key cosign.pub <registry>/<image>:<tag>
+
+# ------------------------------------------------------------------------------
+# 7. LINUX HOST, PERMISSIONS & NETWORK SECURITY CHECKS
+# ------------------------------------------------------------------------------
+# Check open listening ports & owning processes
+ss -tulnp
+
+# Find world-writable files or SUID binaries
+find /etc -perm -002 -type f 2>/dev/null
+find / -perm -4000 -type f 2>/dev/null
+
+# Verify SSH daemon configuration (PermitRootLogin, PasswordAuthentication)
+sshd -T | grep -E "permitrootlogin|passwordauthentication|pubkeyauthentication"
+
+# Check TLS/SSL certificate expiry for an endpoint
+echo | openssl s_client -servername example.com -connect example.com:443 2>/dev/null | openssl x509 -noout -dates
+
+# ------------------------------------------------------------------------------
+# 8. CI/CD QUICK SECURITY VERIFICATION
+# ------------------------------------------------------------------------------
+# Run all core local checks in one pass before pushing
+hadolint docker-security/remediated/Dockerfile && \
+trivy config kubernetes-security/remediated/pod.yaml && \
+tfsec terraform-security/remediated/ && \
+gitleaks protect --staged --verbose
