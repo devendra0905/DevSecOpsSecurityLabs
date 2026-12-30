@@ -1,0 +1,27 @@
+
+# ==========================================
+# DEVSECOPS SECURITY SCANNING COMMANDS
+# ==========================================
+
+# 1. Dockerfile Linting (Hadolint)
+hadolint docker-security/vulnerable/Dockerfile
+hadolint docker-security/remediated/Dockerfile
+
+# 2. Container Image & Filesystem Vulnerability Scan (Trivy)
+trivy image --severity HIGH,CRITICAL nginx:1.27-alpine
+trivy fs .
+trivy config kubernetes-security/vulnerable/pod.yaml
+trivy config kubernetes-security/remediated/pod.yaml
+
+# 3. Terraform IaC Security Scan (tfsec / Checkov)
+tfsec terraform-security/vulnerable/
+tfsec terraform-security/remediated/
+checkov -d terraform-security/remediated/ --framework terraform
+
+# 4. Secret Detection in Git History (Gitleaks)
+gitleaks detect --source . --verbose
+gitleaks protect --staged --verbose
+
+# 5. Kubernetes Security Quick Checks
+kubectl auth can-i --list
+kubectl get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.metadata.name}{"\t"}{.spec.securityContext}{"\n"}{end}'
